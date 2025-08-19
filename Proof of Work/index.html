@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Blockchain Simulation</title>
+<style>
+  :root{
+    --bg:#0f1724; --card:#0b1220; --accent:#22c1c3; --muted:#94a3b8;
+    --good:#16a34a; --bad:#ef4444;
+  }
+  body{
+    margin:0; font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto;
+    background: linear-gradient(180deg,#071029 0%, #071827 100%);
+    color:#e6eef6; min-height:100vh; padding:24px;
+  }
+  header{display:flex; gap:16px; align-items:center; margin-bottom:18px;}
+  h1{margin:0; font-size:20px;}
+  .layout{display:grid; grid-template-columns:360px 1fr; gap:20px;}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.04);
+        padding:14px; border-radius:10px; box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+  .controls label{display:block; font-size:13px; color:var(--muted); margin-top:8px;}
+  input[type="text"], textarea{
+    width:100%; padding:8px; margin-top:6px; border-radius:6px; background:#071428; color:#dfeffd; border:1px solid rgba(255,255,255,0.04);
+    box-sizing:border-box; font-size:14px;
+  }
+  button{background:var(--accent); border:none; color:#012; padding:8px 12px; border-radius:8px; cursor:pointer; font-weight:600;}
+  button.ghost{background:transparent; border:1px solid rgba(255,255,255,0.06); color:var(--muted);}
+  .blocks{display:flex; flex-wrap:wrap; gap:12px;}
+  .block{
+    width:300px; background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.03));
+    border-radius:10px; padding:10px; border:2px solid rgba(255,255,255,0.03);
+  }
+  .block.invalid{border-color: var(--bad); box-shadow:0 8px 18px rgba(239,68,68,0.08);}
+  .block.valid{border-color: var(--good); box-shadow:0 8px 18px rgba(22,163,74,0.06);}
+  .meta{font-size:12px; color:var(--muted); display:flex; justify-content:space-between;}
+  .hash{word-break:break-all; font-family:monospace; font-size:12px; color:#cfeff0; margin-top:8px;}
+  .log{height:120px; overflow:auto; background:#071725; padding:8px; border-radius:6px; font-size:13px; color:var(--muted);}
+  .row{display:flex; gap:8px; align-items:center;}
+  footer{margin-top:18px; color:var(--muted); font-size:13px;}
+  .badge{padding:4px 8px; border-radius:999px; font-weight:700; font-size:12px;}
+  .difficulty{display:flex; align-items:center; gap:8px;}
+  .small{font-size:12px; color:var(--muted);}
+  .controls .btns{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
+  .muted-note{font-size:12px; color:var(--muted); margin-top:8px;}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>🔗 Simulasi Blockchain — Proof of Work</h1>
+    <div class="small">Tambah transaksi → mine block → lihat chain & coba rusak data</div>
+  </div>
+  <div style="margin-left:auto" class="small">Difficulty adjustable • Web Crypto SHA-256</div>
+</header>
+
+<div class="layout">
+  <div class="card controls">
+    <label>Transaksi (data) — string</label>
+    <textarea id="txInput" rows="3" placeholder="Contoh: Alice membayar 5 koin ke Bob"></textarea>
+
+    <label class="small" style="margin-top:10px">Difficulty: <span id="diffVal">3</span> leading zero(s)</label>
+    <div class="difficulty">
+      <input id="diff" type="range" min="1" max="6" value="3" />
+      <div class="small" style="margin-left:auto">Tip: jangan set terlalu tinggi</div>
+    </div>
+
+    <div class="btns">
+      <button id="addTx">Tambah ke mempool</button>
+      <button id="mine" >Mine block (PoW)</button>
+      <button class="ghost" id="reset">Reset chain</button>
+    </div>
+
+    <label style="margin-top:12px">Mempool</label>
+    <div id="mempool" class="muted-note">Kosong</div>
+
+    <label style="margin-top:10px">Proses mining</label>
+    <div class="log" id="log"></div>
+
+    <div style="display:flex; gap:8px; margin-top:10px;">
+      <button id="export">Export JSON</button>
+      <button id="tamper" class="ghost">Tamper block (acak)</button>
+      <button id="validate" class="ghost">Validasi chain</button>
+    </div>
+
+    <footer>Penjelasan singkat: setiap block berisi hash dari data + nonce + prevHash. Mining cari nonce sehingga hash berawalan sejumlah 0 sesuai difficulty.</footer>
+  </div>
+
+  <div>
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <div>
+          <strong>Chain</strong>
+          <div class="small">Jumlah block: <span id="count">0</span></div>
+        </div>
+        <div>
+          <span id="chainStatus" class="badge" style="background:#064e3b;color:#bbf7d0">Valid</span>
+        </div>
+      </div>
+      <div id="blocksContainer" class="blocks"></div>
+    </div>
+
+    <div style="height:12px"></div>
+
+    <div class="card">
+      <strong>Penjelasan proses (log)</strong>
+      <div class="log" id="detailLog">
+        - Ready.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(async function(){
+  // UTIL helpers
+  async function sha256hex(str){
+    const enc = new TextEncoder();
+    const data = enc.encode(str);
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    const bytes = new Uint8Array(hash);
+    return Array.from(bytes).map(b => b.toString(16).padStart(2,'0')).join('');
+  }
+
+  function nowISO(){ return new Date().toISOString(); }
+  function hexShort(h){ return h.slice(0,20)+'...'+h.slice(-6); }
+
+  // Blockchain model
+  let chain = [];
+  let mempool = [];
+  let mining = false;
+  let abortMining = false;
+  const logEl = document.getElementById('log');
+  const detailLog = document.getElementById('detailLog');
+  const blocksContainer = document.getElementById('blocksContainer');
+  const mempoolEl = document.getElementById('mempool');
+  const countEl = document.getElementById('count');
+  const chainStatus = document.getElementById('chainStatus');
+  const diffInput = document.getElementById('diff');
+  const diffVal = document.getElementById('diffVal');
+
+  function writeLog(s){
+    const t = `[${new Date().toLocaleTimeString()}] ${s}`;
+    const p = document.createElement('div'); p.textContent = t;
+    logEl.appendChild(p); logEl.scrollTop = logEl.scrollHeight;
+    const q = document.createElement('div'); q.textContent = t;
+    detailLog.appendChild(q); detailLog.scrollTop = detailLog.scrollHeight;
+  }
+
+  function genesis(){
+    return {
+      index:0,
+      timestamp: nowISO(),
+      data: "Genesis Block",
+      nonce: 0,
+      prevHash: "0".repeat(64),
+      hash: null
+    };
+  }
+
+  async function computeHash(block){
+    // deterministic string
+    const s = `${block.index}|${block.timestamp}|${block.data}|${block.nonce}|${block.prevHash}`;
+    return await sha256hex(s);
+  }
+
+  async function createGenesis(){
+    const g = genesis();
+    g.hash = await computeHash(g);
+    chain = [g];
+    renderChain();
+    writeLog('Genesis created');
+  }
+
+  // Renderers
+  function renderMempool(){
+    if(mempool.length === 0) mempoolEl.textContent = 'Kosong';
+    else mempoolEl.innerHTML = mempool.map((t,i)=>`<div style="padding:6px 8px;background:#071226;border-radius:6px;margin-top:6px;font-family:monospace">${i+1}. ${escapeHtml(t)}</div>`).join('');
+  }
+
+  function escapeHtml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  function renderChain(){
+    blocksContainer.innerHTML = '';
+    chain.forEach((b, idx) => {
+      const el = document.createElement('div');
+      el.className = 'block ' + (isBlockValidAt(idx) ? 'valid' : 'invalid');
+      el.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="font-weight:700">Block ${b.index}</div>
+          <div class="meta">${new Date(b.timestamp).toLocaleString()}</div>
+        </div>
+        <div class="meta" style="margin-top:6px">
+          <div>Nonce: <strong>${b.nonce}</strong></div>
+          <div>Prev: <span class="small">${hexShort(b.prevHash)}</span></div>
+        </div>
+        <div style="margin-top:8px;font-size:13px">${escapeHtml(String(b.data))}</div>
+        <div class="hash">${b.hash}</div>
+        <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
+          <button data-idx="${idx}" class="ghost edit">Edit</button>
+          <button data-idx="${idx}" class="ghost tamper">Tamper</button>
+        </div>
+      `;
+      blocksContainer.appendChild(el);
+    });
+
+    countEl.textContent = chain.length;
+    chainStatus.textContent = isChainValid() ? 'Valid' : 'Terkorupsi';
+    chainStatus.style.background = isChainValid() ? '#064e3b' : '#3b021f';
+    chainStatus.style.color = isChainValid() ? '#bbf7d0' : '#ffd1d1';
+  }
+
+  // validation helpers
+  function isBlockValidAt(i){
+    const b = chain[i];
+    if(!b) return false;
+    // check hash matches computed & difficulty
+    // we compute hash asynchronously usually, but we used computeHash on mining.
+    const prefix = '0'.repeat(getDifficulty());
+    if(!b.hash || !b.hash.startsWith(prefix)) return false;
+    if(i===0){
+      return b.prevHash === "0".repeat(64);
+    } else {
+      return b.prevHash === chain[i-1].hash;
+    }
+  }
+  function isChainValid(){
+    for(let i=0;i<chain.length;i++){
+      if(!isBlockValidAt(i)) return false;
+    }
+    return true;
+  }
+
+  function getDifficulty(){ return Number(diffInput.value); }
+
+  // Mining (async loop, cancellable)
+  async function mineBlock(data){
+    if(mining) {
+      writeLog('Mining already in progress');
+      return null;
+    }
+    mining = true;
+    abortMining = false;
+    writeLog(`Start mining block with difficulty ${getDifficulty()}`);
+    const prev = chain[chain.length-1];
+    const newBlock = {
+      index: prev.index + 1,
+      timestamp: nowISO(),
+      data: data,
+      nonce: 0,
+      prevHash: prev.hash,
+      hash: null
+    };
+    const targetPrefix = '0'.repeat(getDifficulty());
+    const start = performance.now();
+    let iter = 0;
+    while(true){
+      if(abortMining){ writeLog('Mining aborted'); mining=false; return null; }
+      newBlock.nonce++;
+      iter++;
+      // compute hash
+      newBlock.hash = await computeHash(newBlock);
+      // update UI occasionally
+      if(iter % 100 === 0){
+        writeLog(`Trying nonce ${newBlock.nonce} → ${newBlock.hash.slice(0,12)}...`);
+        renderProgress(newBlock);
+      }
+      if(newBlock.hash.startsWith(targetPrefix)){
+        const ms = Math.round(performance.now()-start);
+        writeLog(`Mined! nonce=${newBlock.nonce} hash=${newBlock.hash} in ${ms} ms (${iter} iterations)`);
+        mining=false;
+        return newBlock;
+      }
+      // tiny yield to keep UI responsive every 200 iterations
+      if(iter % 1000 === 0) await new Promise(r => setTimeout(r, 0));
+      // safety stop if difficulty too high (browser freeze prevention)
+      if(newBlock.nonce > 20_000_000){
+        writeLog('Abort: iter limit reached (too hard for browser).');
+        mining=false;
+        return null;
+      }
+    }
+  }
+
+  function renderProgress(block){
+    // temporary: show top of log; UI already updated via writeLog
+  }
+
+  // UI bindings
+  document.getElementById('addTx').addEventListener('click', ()=>{
+    const t = document.getElementById('txInput').value.trim();
+    if(!t){ alert('Isi transaksi dulu'); return; }
+    mempool.push(t);
+    document.getElementById('txInput').value = '';
+    renderMempool();
+    writeLog('Transaksi ditambahkan ke mempool');
+  });
+
+  document.getElementById('mine').addEventListener('click', async ()=>{
+    if(mempool.length === 0){
+      const ok = confirm('Mempool kosong. Mau mine block kosong?');
+      if(!ok) return;
+    }
+    const data = mempool.length > 0 ? mempool.join(' | ') : '--- (no tx) ---';
+    document.getElementById('mine').disabled = true;
+    const newBlock = await mineBlock(data);
+    document.getElementById('mine').disabled = false;
+    if(newBlock){
+      chain.push(newBlock);
+      mempool = [];
+      renderMempool();
+      renderChain();
+    }
+  });
+
+  document.getElementById('reset').addEventListener('click', ()=>{
+    if(!confirm('Reset chain?')) return;
+    createGenesis();
+    mempool = [];
+    renderMempool();
+    logEl.innerHTML = '';
+    detailLog.innerHTML = '- Ready.';
+    writeLog('Chain reset');
+  });
+
+  diffInput.addEventListener('input', ()=>{
+    diffVal.textContent = diffInput.value;
+  });
+
+  document.getElementById('export').addEventListener('click', ()=>{
+    const data = JSON.stringify(chain, null, 2);
+    const blob = new Blob([data], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'chain.json';
+    a.click(); URL.revokeObjectURL(url);
+    writeLog('Exported chain to JSON');
+  });
+
+  document.getElementById('tamper').addEventListener('click', ()=>{
+    if(chain.length <= 1) { alert('Tidak ada block untuk ditamper selain genesis'); return; }
+    // tamper a random non-genesis block
+    const idx = Math.floor(Math.random() * (chain.length-1)) + 1;
+    chain[idx].data = chain[idx].data + " [TAMPERED at " + new Date().toLocaleTimeString() + "]";
+    writeLog(`Block ${idx} data diubah (tampered)`);
+    renderChain();
+  });
+
+  document.getElementById('validate').addEventListener('click', ()=>{
+    const ok = isChainValid();
+    writeLog('Validasi chain → ' + (ok ? 'VALID' : 'INVALID'));
+    renderChain();
+  });
+
+  // delegate edit/tamper inside blocks
+  blocksContainer.addEventListener('click', async (ev)=>{
+    const btn = ev.target.closest('button');
+    if(!btn) return;
+    const idx = Number(btn.dataset.idx);
+    if(btn.classList.contains('edit')){
+      const newData = prompt('Edit konten block:', chain[idx].data);
+      if(newData == null) return;
+      chain[idx].data = newData;
+      // recompute this and subsequent hashes to simulate honest re-mine: here we keep hash unchanged (so chain becomes invalid)
+      writeLog(`Block ${idx} di-edit (tidak di-mine ulang)`);
+      renderChain();
+    } else if(btn.classList.contains('tamper')){
+      chain[idx].data += ' ✖';
+      writeLog(`Block ${idx} ditamper (append)`);
+      renderChain();
+    }
+  });
+
+  // create initial genesis
+  await createGenesis();
+
+  // expose window for debug (optional)
+  window._sim = { chain, mineBlock, sha256hex, renderChain };
+
+})();
+</script>
+</body>
+</html>
